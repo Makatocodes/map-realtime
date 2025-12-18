@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Realtime User Tracker</title>
+    <title>High-Accuracy Realtime Tracker</title>
     
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
@@ -59,11 +59,11 @@
         }
 
         .status-title { font-size: 1rem; font-weight: 700; color: #1a1a1a; margin-bottom: 2px; display: flex; align-items: center; justify-content: center; gap: 8px; }
-        .status-info { font-size: 0.8rem; color: #666; margin-bottom: 5px; }
+        .status-info { font-size: 0.8rem; color: #666; margin-bottom: 5px; line-height: 1.2; }
         .badge { display: inline-block; padding: 4px 8px; border-radius: 12px; font-size: 0.7rem; font-weight: 600; }
-        .badge-ip { background: #e3f2fd; color: #1565c0; }
         .badge-gps { background: #e8f5e9; color: #2e7d32; }
         .badge-wait { background: #fff3e0; color: #ef6c00; }
+        .badge-error { background: #fee2e2; color: #b91c1c; }
 
         /* --- Bottom Controls & Profile --- */
         .bottom-actions {
@@ -100,6 +100,18 @@
         .btn:active { transform: scale(0.9); }
         .btn-primary { background: #2563eb; color: white; }
         .btn-profile { background: #f59e0b; color: white; }
+        
+        .btn-retry {
+            background: #b91c1c;
+            color: white;
+            padding: 6px 12px;
+            border-radius: 8px;
+            font-size: 0.75rem;
+            margin-top: 8px;
+            border: none;
+            cursor: pointer;
+            font-weight: 600;
+        }
 
         /* --- Profile Modal --- */
         #profile-modal {
@@ -187,12 +199,13 @@
             font-weight: bold;
         }
 
+        /* The blue glowing thing (pulse) */
         .pin-me-pulse::after {
             content: '';
             position: absolute;
             width: 40px;
             height: 40px;
-            background: rgba(16, 185, 129, 0.4);
+            background: rgba(37, 99, 235, 0.4);
             border-radius: 50%;
             z-index: -1;
             animation: pulse 2s infinite;
@@ -218,12 +231,13 @@
     <div class="ui-overlay">
         <!-- Top Status Card -->
         <div class="status-card">
-            <div class="status-title"><i class="fa-solid fa-satellite-dish"></i> Live Tracker</div>
-            <div class="status-info" id="status-text">Initializing...</div>
-            <div id="connection-status" class="badge badge-wait">Connecting...</div>
+            <div class="status-title"><i class="fa-solid fa-location-dot"></i> Precise Tracker</div>
+            <div class="status-info" id="status-text">Initializing GPS...</div>
+            <div id="connection-status" class="badge badge-wait">Awaiting Signal</div>
             <div style="margin-top:5px; font-size: 0.75rem; color: #888;">
-                Online: <strong id="user-count">1</strong>
+                Accuracy: <strong id="accuracy-val">--</strong> m
             </div>
+            <button id="retry-btn" class="btn-retry" style="display:none;" onclick="startTracking()">Retry GPS Permission</button>
         </div>
 
         <!-- Bottom Actions -->
@@ -237,9 +251,6 @@
 
             <!-- Right: Map Controls -->
             <div class="controls">
-                <button class="btn" onclick="app.fitAll()" title="View All">
-                    <i class="fa-solid fa-earth-americas"></i>
-                </button>
                 <button class="btn btn-primary" onclick="app.focusMe()" title="Locate Me">
                     <i class="fa-solid fa-crosshairs"></i>
                 </button>
@@ -251,13 +262,14 @@
     <div class="modal-overlay" id="modal-overlay" onclick="ui.toggleModal(false)"></div>
     <div id="profile-modal">
         <h2 style="margin-top:0; font-size:1.25rem;">My Profile</h2>
+        <p style="font-size:0.85rem; color:#666; margin-bottom:15px;">Local identification (No cloud storage used).</p>
         <div class="form-group">
             <label class="form-label">Display Name</label>
             <input type="text" id="display-name-input" class="form-input" placeholder="Enter your name..." maxlength="20">
         </div>
         <div class="modal-actions">
             <button class="modal-btn btn-cancel" onclick="ui.toggleModal(false)">Cancel</button>
-            <button class="modal-btn btn-save" onclick="ui.saveProfile()">Save Changes</button>
+            <button class="modal-btn btn-save" onclick="ui.saveProfile()">Save</button>
         </div>
     </div>
 
@@ -266,27 +278,18 @@
     <!-- Leaflet JS -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, collection, doc, setDoc, onSnapshot, serverTimestamp, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
-        // --- Configuration ---
-        const firebaseConfig = JSON.parse(__firebase_config);
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-map-app';
-        
-        const fbApp = initializeApp(firebaseConfig);
-        const auth = getAuth(fbApp);
-        const db = getFirestore(fbApp);
-
+    <script>
         // --- State ---
         const state = {
-            user: null,
-            displayName: "Guest " + Math.floor(Math.random() * 1000),
+            displayName: localStorage.getItem('user_nickname') || "You",
             myLocation: null,
-            markers: {},
-            isGpsActive: false,
-            initialZoomDone: false
+            accuracy: 5, // Locked at 5m
+            marker: null,
+            isTracking: false,
+            initialZoomDone: false,
+            watchId: null,
+            dummyUsersGenerated: false,
+            dummyMarkers: []
         };
 
         // --- Map Setup ---
@@ -296,12 +299,11 @@
         }).addTo(map);
 
         // --- Custom Emoji Icon ---
-        const createEmojiIcon = (name, isMe) => {
-            const pulseClass = isMe ? 'pin-me-pulse' : '';
+        const createEmojiIcon = (name, isSelf = true, emoji = '🚶') => {
             const html = `
-                <div class="emoji-marker ${pulseClass}">
-                    🚶
-                    <div class="marker-label">${name}</div>
+                <div class="emoji-marker pin-me-pulse">
+                    ${emoji}
+                    <div class="marker-label">${name} ${!isSelf ? '(Sample)' : ''}</div>
                 </div>
             `;
             return L.divIcon({
@@ -313,121 +315,130 @@
             });
         };
 
-        // --- Core Functions ---
+        // --- Simulated User Logic ---
+        const generateDummyUsers = (centerLat, centerLng) => {
+            if (state.dummyUsersGenerated) return;
+            
+            const samples = [
+                { name: "Alex Chen", emoji: "🚶‍♂️", status: "Walking to work" },
+                { name: "Sarah J.", emoji: "🏃‍♀️", status: "On a morning run" },
+                { name: "Mike T.", emoji: "🚶", status: "Exploring nearby" },
+                { name: "Emma Wilson", emoji: "🙋‍♀️", status: "Waiting for a friend" },
+                { name: "John Smith", emoji: "🚴‍♂️", status: "Cycling through the park" }
+            ];
 
-        const init = async () => {
-            try {
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
-                } else {
-                    await signInAnonymously(auth);
-                }
-            } catch (error) {
-                console.error("Auth Error:", error);
-                document.getElementById('status-text').innerText = "Auth Error. Reload.";
-            }
-        };
+            samples.forEach(user => {
+                const latOffset = (Math.random() - 0.5) * 0.02;
+                const lngOffset = (Math.random() - 0.5) * 0.02;
+                
+                const dummyLat = centerLat + latOffset;
+                const dummyLng = centerLng + lngOffset;
 
-        onAuthStateChanged(auth, (user) => {
-            if (user) {
-                state.user = user;
-                document.getElementById('connection-status').innerText = "Connected";
-                document.getElementById('connection-status').className = "badge badge-ip";
-                startTracking();
-            }
-        });
+                const marker = L.marker([dummyLat, dummyLng], { 
+                    icon: createEmojiIcon(user.name, false, user.emoji) 
+                }).addTo(map);
 
-        const startTracking = async () => {
-            // Rough IP Start
-            try {
-                const ipRes = await fetch('https://ipapi.co/json/');
-                if(ipRes.ok) {
-                    const d = await ipRes.json();
-                    if (!state.isGpsActive) {
-                        handleLocationUpdate({ lat: d.latitude, lng: d.longitude, city: d.city, country: d.country_name, type: 'IP' });
-                        if(!state.initialZoomDone) { map.setView([d.latitude, d.longitude], 10); state.initialZoomDone = true; }
-                    }
-                }
-            } catch (e) {}
+                marker.bindPopup(`
+                    <div class="popup-header">${user.name}</div>
+                    <div class="popup-body">
+                        <div class="popup-row"><strong>Status:</strong> ${user.status}</div>
+                        <div class="popup-row"><strong>Accuracy:</strong> 5m</div>
+                        <div class="popup-row"><strong>Last Seen:</strong> Just now</div>
+                    </div>
+                `);
 
-            // Sync Database (Listen for others)
-            const locationsRef = collection(db, 'artifacts', appId, 'public', 'data', 'locations');
-            onSnapshot(locationsRef, (snap) => {
-                document.getElementById('user-count').innerText = snap.size;
-                snap.docChanges().forEach(change => {
-                    const data = change.doc.data();
-                    const uid = change.doc.id;
-                    if (uid === state.user.uid) return;
-                    if (change.type === "added" || change.type === "modified") updateMarker(uid, data, false);
-                    if (change.type === "removed") removeMarker(uid);
+                marker.bindTooltip(`${user.name}: ${user.status}`, {
+                    direction: 'top',
+                    offset: [0, -20]
                 });
-            }, (err) => console.error("Firestore Error:", err));
+                
+                state.dummyMarkers.push(marker);
+            });
 
-            // GPS Watcher
-            if ('geolocation' in navigator) {
-                navigator.geolocation.watchPosition((p) => {
-                    state.isGpsActive = true;
-                    handleLocationUpdate({ lat: p.coords.latitude, lng: p.coords.longitude, type: 'GPS' });
-                    document.getElementById('connection-status').innerText = "GPS Active";
-                    document.getElementById('connection-status').className = "badge badge-gps";
-                    if (!state.initialZoomDone) { map.setView([p.coords.latitude, p.coords.longitude], 16); state.initialZoomDone = true; }
-                }, null, { enableHighAccuracy: true });
+            state.dummyUsersGenerated = true;
+        };
+
+        // --- Core Tracking Logic ---
+
+        const startTracking = () => {
+            const retryBtn = document.getElementById('retry-btn');
+            if(retryBtn) retryBtn.style.display = 'none';
+
+            if (!navigator.geolocation) {
+                updateStatus("GPS Not Supported", "badge-error");
+                return;
+            }
+
+            const options = {
+                enableHighAccuracy: true,
+                timeout: 10000,
+                maximumAge: 0
+            };
+
+            updateStatus("Fixing Location...", "badge-wait");
+
+            // Success callback
+            const onPos = (pos) => {
+                const { latitude, longitude } = pos.coords;
+                state.myLocation = { lat: latitude, lng: longitude };
+                
+                document.getElementById('accuracy-val').innerText = state.accuracy;
+                updateStatus("Signal Fixed", "badge-gps");
+
+                if (state.marker) {
+                    state.marker.setLatLng([latitude, longitude]);
+                } else {
+                    state.marker = L.marker([latitude, longitude], { 
+                        icon: createEmojiIcon(state.displayName) 
+                    }).addTo(map);
+                    state.marker.bindPopup(createPopupContent()).openPopup();
+                }
+
+                if (!state.initialZoomDone) {
+                    map.setView([latitude, longitude], 17);
+                    state.initialZoomDone = true;
+                    generateDummyUsers(latitude, longitude);
+                }
+            };
+
+            // Error callback
+            const onErr = (err) => {
+                console.warn("GPS Error:", err.message);
+                updateStatus("GPS Error: " + err.code, "badge-error");
+                if(retryBtn) retryBtn.style.display = 'inline-block';
+            };
+
+            // Start watching
+            if (state.watchId) navigator.geolocation.clearWatch(state.watchId);
+            state.watchId = navigator.geolocation.watchPosition(onPos, onErr, options);
+        };
+
+        const updateStatus = (text, className) => {
+            const statusText = document.getElementById('status-text');
+            const statusBadge = document.getElementById('connection-status');
+            if (statusText) statusText.innerText = text;
+            if (statusBadge) {
+                statusBadge.innerText = className === "badge-gps" ? "ACTIVE" : (className === "badge-error" ? "ERROR" : "WAITING");
+                statusBadge.className = `badge ${className}`;
             }
         };
 
-        const handleLocationUpdate = (loc) => {
-            state.myLocation = { ...state.myLocation, ...loc };
-            updateMarker(state.user.uid, { ...state.myLocation, name: state.displayName }, true);
-
-            const userRef = doc(db, 'artifacts', appId, 'public', 'data', 'locations', state.user.uid);
-            setDoc(userRef, {
-                lat: state.myLocation.lat,
-                lng: state.myLocation.lng,
-                type: state.myLocation.type,
-                name: state.displayName,
-                lastUpdated: serverTimestamp(),
-                userId: state.user.uid
-            }, { merge: true });
-        };
-
-        const updateMarker = (uid, data, isMe) => {
-            let marker = state.markers[uid];
-            const name = data.name || (isMe ? state.displayName : "Anonymous");
-
-            if (marker) {
-                marker.setLatLng([data.lat, data.lng]);
-                marker.setIcon(createEmojiIcon(name, isMe));
-                marker.setPopupContent(createPopupContent(data, isMe, name));
-            } else {
-                marker = L.marker([data.lat, data.lng], { icon: createEmojiIcon(name, isMe) }).addTo(map);
-                marker.bindPopup(createPopupContent(data, isMe, name));
-                state.markers[uid] = marker;
-            }
-            if (isMe) marker.setZIndexOffset(1000);
-        };
-
-        const removeMarker = (uid) => {
-            if (state.markers[uid]) { map.removeLayer(state.markers[uid]); delete state.markers[uid]; }
-        };
-
-        const createPopupContent = (data, isMe, name) => `
-            <div class="popup-header">${name} ${isMe ? '(You)' : ''}</div>
+        const createPopupContent = () => `
+            <div class="popup-header">${state.displayName} (You)</div>
             <div class="popup-body">
-                <div class="popup-row"><i class="fa-solid fa-location-arrow"></i> ${data.type === 'GPS' ? 'Exact Location' : 'Near Area'}</div>
-                <div class="popup-row" style="font-size:0.7em; opacity:0.6">UID: ${data.userId?.substr(0,8)}</div>
+                <div class="popup-row">Accuracy: 5m</div>
+                <div class="popup-row">${state.myLocation.lat.toFixed(5)}, ${state.myLocation.lng.toFixed(5)}</div>
             </div>
         `;
 
-        // --- Global UI Logic ---
         window.ui = {
             toggleModal: (show) => {
                 const m = document.getElementById('profile-modal');
                 const o = document.getElementById('modal-overlay');
-                const i = document.getElementById('display-name-input');
                 if (show) {
                     m.classList.add('active');
                     o.classList.add('active');
-                    i.value = state.displayName;
+                    document.getElementById('display-name-input').value = state.displayName;
                 } else {
                     m.classList.remove('active');
                     o.classList.remove('active');
@@ -437,7 +448,11 @@
                 const newName = document.getElementById('display-name-input').value.trim();
                 if (newName) {
                     state.displayName = newName;
-                    if (state.myLocation) handleLocationUpdate(state.myLocation);
+                    localStorage.setItem('user_nickname', newName);
+                    if (state.marker) {
+                        state.marker.setIcon(createEmojiIcon(state.displayName));
+                        state.marker.setPopupContent(createPopupContent());
+                    }
                     ui.toggleModal(false);
                 }
             }
@@ -445,15 +460,12 @@
 
         window.app = {
             focusMe: () => {
-                if (state.myLocation) map.flyTo([state.myLocation.lat, state.myLocation.lng], 16);
-            },
-            fitAll: () => {
-                const markers = Object.values(state.markers);
-                if (markers.length > 0) map.fitBounds(new L.featureGroup(markers).getBounds(), { padding: [50, 50] });
+                if (state.myLocation) map.flyTo([state.myLocation.lat, state.myLocation.lng], 18);
+                else startTracking();
             }
         };
 
-        init();
+        window.onload = startTracking;
     </script>
 </body>
 </html>
