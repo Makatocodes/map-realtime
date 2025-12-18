@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Realtime User Tracker</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    
+    <!-- Font Awesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        /* --- Reset & Layout --- */
+        body, html { 
+            margin: 0; 
+            padding: 0; 
+            height: 100%; 
+            width: 100%; 
+            overflow: hidden; 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f0f2f5;
+        }
+
+        #map { 
+            height: 100vh; 
+            width: 100vw; 
+            z-index: 1; 
+        }
+
+        /* --- UI Overlay --- */
+        .ui-overlay {
+            position: absolute;
+            z-index: 1000;
+            pointer-events: none;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        .status-card {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            padding: 12px;
+            border-radius: 16px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.1);
+            pointer-events: auto;
+            max-width: 320px;
+            width: 100%;
+            margin: 0 auto;
+            text-align: center;
+        }
+
+        .status-title { font-size: 1rem; font-weight: 700; color: #1a1a1a; margin-bottom: 2px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+        .status-info { font-size: 0.8rem; color: #666; margin-bottom: 5px; }
+        .badge { display: inline-block; padding: 4px 8px; border-radius: 12px; font-size: 0.7rem; font-weight: 600; }
+        .badge-ip { background: #e3f2fd; color: #1565c0; }
+        .badge-gps { background: #e8f5e9; color: #2e7d32; }
+        .badge-wait { background: #fff3e0; color: #ef6c00; }
+
+        /* --- Bottom Controls & Profile --- */
+        .bottom-actions {
+            pointer-events: none;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            width: 100%;
+        }
+
+        .controls {
+            pointer-events: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .btn {
+            background: white;
+            border: none;
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.2rem;
+            color: #444;
+            transition: transform 0.2s;
+        }
+        
+        .btn:active { transform: scale(0.9); }
+        .btn-primary { background: #2563eb; color: white; }
+        .btn-profile { background: #f59e0b; color: white; }
+
+        /* --- Profile Modal --- */
+        #profile-modal {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%) scale(0.9);
+            background: white;
+            z-index: 2000;
+            width: 90%;
+            max-width: 350px;
+            padding: 25px;
+            border-radius: 24px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.3);
+            visibility: hidden;
+            opacity: 0;
+            transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+            pointer-events: auto;
+        }
+
+        #profile-modal.active {
+            visibility: visible;
+            opacity: 1;
+            transform: translate(-50%, -50%) scale(1);
+        }
+
+        .modal-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.4);
+            z-index: 1999;
+            visibility: hidden;
+            opacity: 0;
+            transition: 0.3s;
+        }
+        .modal-overlay.active { visibility: visible; opacity: 1; }
+
+        .form-group { margin-bottom: 20px; text-align: left; }
+        .form-label { display: block; font-size: 0.9rem; font-weight: 600; margin-bottom: 8px; color: #475569; }
+        .form-input {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e2e8f0;
+            border-radius: 12px;
+            font-size: 1rem;
+            box-sizing: border-box;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        .form-input:focus { border-color: #2563eb; }
+
+        .modal-actions { display: flex; gap: 10px; }
+        .modal-btn {
+            flex: 1;
+            padding: 12px;
+            border: none;
+            border-radius: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-save { background: #2563eb; color: white; }
+        .btn-cancel { background: #f1f5f9; color: #475569; }
+
+        /* --- Emoji Markers --- */
+        .emoji-marker {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 30px;
+            position: relative;
+            filter: drop-shadow(0 4px 4px rgba(0,0,0,0.2));
+        }
+
+        .marker-label {
+            position: absolute;
+            bottom: -20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 10px;
+            white-space: nowrap;
+            font-weight: bold;
+        }
+
+        .pin-me-pulse::after {
+            content: '';
+            position: absolute;
+            width: 40px;
+            height: 40px;
+            background: rgba(16, 185, 129, 0.4);
+            border-radius: 50%;
+            z-index: -1;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(0.5); opacity: 0.8; }
+            100% { transform: scale(2); opacity: 0; }
+        }
+
+        /* Popup Styling */
+        .leaflet-popup-content-wrapper { border-radius: 12px; }
+        .leaflet-popup-content { margin: 0; width: 220px !important; }
+        .popup-header { background: #f8fafc; padding: 10px 15px; border-bottom: 1px solid #e2e8f0; font-weight: bold; font-size: 0.95rem; }
+        .popup-body { padding: 12px 15px; font-size: 0.85rem; color: #475569; }
+        .popup-row { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+
+    </style>
+</head>
+<body>
+
+    <!-- UI Overlay -->
+    <div class="ui-overlay">
+        <!-- Top Status Card -->
+        <div class="status-card">
+            <div class="status-title"><i class="fa-solid fa-satellite-dish"></i> Live Tracker</div>
+            <div class="status-info" id="status-text">Initializing...</div>
+            <div id="connection-status" class="badge badge-wait">Connecting...</div>
+            <div style="margin-top:5px; font-size: 0.75rem; color: #888;">
+                Online: <strong id="user-count">1</strong>
+            </div>
+        </div>
+
+        <!-- Bottom Actions -->
+        <div class="bottom-actions">
+            <!-- Left: Profile -->
+            <div class="controls">
+                <button class="btn btn-profile" onclick="ui.toggleModal(true)" title="My Profile">
+                    <i class="fa-solid fa-user-pen"></i>
+                </button>
+            </div>
+
+            <!-- Right: Map Controls -->
+            <div class="controls">
+                <button class="btn" onclick="app.fitAll()" title="View All">
+                    <i class="fa-solid fa-earth-americas"></i>
+                </button>
+                <button class="btn btn-primary" onclick="app.focusMe()" title="Locate Me">
+                    <i class="fa-solid fa-crosshairs"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Profile Modal -->
+    <div class="modal-overlay" id="modal-overlay" onclick="ui.toggleModal(false)"></div>
+    <div id="profile-modal">
+        <h2 style="margin-top:0; font-size:1.25rem;">My Profile</h2>
+        <div class="form-group">
+            <label class="form-label">Display Name</label>
+            <input type="text" id="display-name-input" class="form-input" placeholder="Enter your name..." maxlength="20">
+        </div>
+        <div class="modal-actions">
+            <button class="modal-btn btn-cancel" onclick="ui.toggleModal(false)">Cancel</button>
+            <button class="modal-btn btn-save" onclick="ui.saveProfile()">Save Changes</button>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, onSnapshot, serverTimestamp, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Configuration ---
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-map-app';
+        
+        const fbApp = initializeApp(firebaseConfig);
+        const auth = getAuth(fbApp);
+        const db = getFirestore(fbApp);
+
+        // --- State ---
+        const state = {
+            user: null,
+            displayName: "Guest " + Math.floor(Math.random() * 1000),
+            myLocation: null,
+            markers: {},
+            isGpsActive: false,
+            initialZoomDone: false
+        };
+
+        // --- Map Setup ---
+        const map = L.map('map', { zoomControl: false }).setView([0, 0], 2);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(map);
+
+        // --- Custom Emoji Icon ---
+        const createEmojiIcon = (name, isMe) => {
+            const pulseClass = isMe ? 'pin-me-pulse' : '';
+            const html = `
+                <div class="emoji-marker ${pulseClass}">
+                    🚶
+                    <div class="marker-label">${name}</div>
+                </div>
+            `;
+            return L.divIcon({
+                html: html,
+                className: 'custom-emoji-pin',
+                iconSize: [40, 40],
+                iconAnchor: [20, 20],
+                popupAnchor: [0, -20]
+            });
+        };
+
+        // --- Core Functions ---
+
+        const init = async () => {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Auth Error:", error);
+                document.getElementById('status-text').innerText = "Auth Error. Reload.";
+            }
+        };
+
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                state.user = user;
+                document.getElementById('connection-status').innerText = "Connected";
+                document.getElementById('connection-status').className = "badge badge-ip";
+                startTracking();
+            }
+        });
+
+        const startTracking = async () => {
+            // Rough IP Start
+            try {
+                const ipRes = await fetch('https://ipapi.co/json/');
+                if(ipRes.ok) {
+                    const d = await ipRes.json();
+                    if (!state.isGpsActive) {
+                        handleLocationUpdate({ lat: d.latitude, lng: d.longitude, city: d.city, country: d.country_name, type: 'IP' });
+                        if(!state.initialZoomDone) { map.setView([d.latitude, d.longitude], 10); state.initialZoomDone = true; }
+                    }
+                }
+            } catch (e) {}
+
+            // Sync Database (Listen for others)
+            const locationsRef = collection(db, 'artifacts', appId, 'public', 'data', 'locations');
+            onSnapshot(locationsRef, (snap) => {
+                document.getElementById('user-count').innerText = snap.size;
+                snap.docChanges().forEach(change => {
+                    const data = change.doc.data();
+                    const uid = change.doc.id;
+                    if (uid === state.user.uid) return;
+                    if (change.type === "added" || change.type === "modified") updateMarker(uid, data, false);
+                    if (change.type === "removed") removeMarker(uid);
+                });
+            }, (err) => console.error("Firestore Error:", err));
+
+            // GPS Watcher
+            if ('geolocation' in navigator) {
+                navigator.geolocation.watchPosition((p) => {
+                    state.isGpsActive = true;
+                    handleLocationUpdate({ lat: p.coords.latitude, lng: p.coords.longitude, type: 'GPS' });
+                    document.getElementById('connection-status').innerText = "GPS Active";
+                    document.getElementById('connection-status').className = "badge badge-gps";
+                    if (!state.initialZoomDone) { map.setView([p.coords.latitude, p.coords.longitude], 16); state.initialZoomDone = true; }
+                }, null, { enableHighAccuracy: true });
+            }
+        };
+
+        const handleLocationUpdate = (loc) => {
+            state.myLocation = { ...state.myLocation, ...loc };
+            updateMarker(state.user.uid, { ...state.myLocation, name: state.displayName }, true);
+
+            const userRef = doc(db, 'artifacts', appId, 'public', 'data', 'locations', state.user.uid);
+            setDoc(userRef, {
+                lat: state.myLocation.lat,
+                lng: state.myLocation.lng,
+                type: state.myLocation.type,
+                name: state.displayName,
+                lastUpdated: serverTimestamp(),
+                userId: state.user.uid
+            }, { merge: true });
+        };
+
+        const updateMarker = (uid, data, isMe) => {
+            let marker = state.markers[uid];
+            const name = data.name || (isMe ? state.displayName : "Anonymous");
+
+            if (marker) {
+                marker.setLatLng([data.lat, data.lng]);
+                marker.setIcon(createEmojiIcon(name, isMe));
+                marker.setPopupContent(createPopupContent(data, isMe, name));
+            } else {
+                marker = L.marker([data.lat, data.lng], { icon: createEmojiIcon(name, isMe) }).addTo(map);
+                marker.bindPopup(createPopupContent(data, isMe, name));
+                state.markers[uid] = marker;
+            }
+            if (isMe) marker.setZIndexOffset(1000);
+        };
+
+        const removeMarker = (uid) => {
+            if (state.markers[uid]) { map.removeLayer(state.markers[uid]); delete state.markers[uid]; }
+        };
+
+        const createPopupContent = (data, isMe, name) => `
+            <div class="popup-header">${name} ${isMe ? '(You)' : ''}</div>
+            <div class="popup-body">
+                <div class="popup-row"><i class="fa-solid fa-location-arrow"></i> ${data.type === 'GPS' ? 'Exact Location' : 'Near Area'}</div>
+                <div class="popup-row" style="font-size:0.7em; opacity:0.6">UID: ${data.userId?.substr(0,8)}</div>
+            </div>
+        `;
+
+        // --- Global UI Logic ---
+        window.ui = {
+            toggleModal: (show) => {
+                const m = document.getElementById('profile-modal');
+                const o = document.getElementById('modal-overlay');
+                const i = document.getElementById('display-name-input');
+                if (show) {
+                    m.classList.add('active');
+                    o.classList.add('active');
+                    i.value = state.displayName;
+                } else {
+                    m.classList.remove('active');
+                    o.classList.remove('active');
+                }
+            },
+            saveProfile: () => {
+                const newName = document.getElementById('display-name-input').value.trim();
+                if (newName) {
+                    state.displayName = newName;
+                    if (state.myLocation) handleLocationUpdate(state.myLocation);
+                    ui.toggleModal(false);
+                }
+            }
+        };
+
+        window.app = {
+            focusMe: () => {
+                if (state.myLocation) map.flyTo([state.myLocation.lat, state.myLocation.lng], 16);
+            },
+            fitAll: () => {
+                const markers = Object.values(state.markers);
+                if (markers.length > 0) map.fitBounds(new L.featureGroup(markers).getBounds(), { padding: [50, 50] });
+            }
+        };
+
+        init();
+    </script>
+</body>
+</html>
