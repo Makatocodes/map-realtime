@@ -283,7 +283,7 @@
         const state = {
             displayName: localStorage.getItem('user_nickname') || "You",
             myLocation: null,
-            accuracy: 5, // Locked at 5m
+            accuracy: 2, // Locked at 5m
             marker: null,
             isTracking: false,
             initialZoomDone: false,
@@ -295,7 +295,7 @@
         // --- Map Setup ---
         const map = L.map('map', { zoomControl: false }).setView([0, 0], 2);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '&copy; OpenStreetMap contributors'
+            attribution: '&copy; Inuman Tracker'
         }).addTo(map);
 
         // --- Custom Emoji Icon ---
